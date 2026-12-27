@@ -60,13 +60,34 @@ pkg_check_modules(ZLIB REQUIRED zlib)
 #find_package(LiquidDSP REQUIRED)
 #set(LiquidDSP_LIBRARIES liquid-dsp/lib/libliquid.a)
 pkg_check_modules(LiquidDSP OPTIONAL libliquid-not)
+
+# An ExternalProject step runs in the build process, which does not inherit the
+# cross toolchain of the parent build, so the compilers and, for CMake children,
+# the toolchain file itself have to be handed over explicitly.
+set(DEPS_ENV CC=${CMAKE_C_COMPILER} CXX=${CMAKE_CXX_COMPILER} AR=${CMAKE_AR} RANLIB=${CMAKE_RANLIB})
+if(CMAKE_CROSSCOMPILING)
+    set(DEPS_CONFIGURE_HOST --host=${KIWI_AUTOTOOLS_HOST})
+else()
+    set(DEPS_CONFIGURE_HOST "")
+endif()
+if(CMAKE_TOOLCHAIN_FILE)
+    set(DEPS_TOOLCHAIN -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE})
+    if(DEFINED ALPINE_ROOT)
+        # a toolchain file that needs a sysroot path gets it the same way
+        set(DEPS_TOOLCHAIN ${DEPS_TOOLCHAIN} -DALPINE_ROOT=${ALPINE_ROOT})
+    endif()
+else()
+    set(DEPS_TOOLCHAIN "")
+endif()
+
 if (NOT LIQUIDDSP_FOUND)
 	message(STATUS "LiquidDSP not found, Build libquiddsp")
 	ExternalProject_Add(
         liquid-dsp
         URL https://github.com/jgaeddert/liquid-dsp/archive/refs/tags/v1.5.0.tar.gz
         PATCH_COMMAND  patch -p1 < ${CMAKE_CURRENT_LIST_DIR}/../patches/liquid.patch
-        CONFIGURE_COMMAND cd <SOURCE_DIR> && ./bootstrap.sh && ./configure --prefix=${CMAKE_BINARY_DIR}/liquid-dsp
+        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env ${DEPS_ENV}
+            sh -c "cd <SOURCE_DIR> && ./bootstrap.sh && ./configure --prefix=${CMAKE_BINARY_DIR}/liquid-dsp ${DEPS_CONFIGURE_HOST}"
         DOWNLOAD_EXTRACT_TIMESTAMP false
         BUILD_COMMAND make -C <SOURCE_DIR>
         INSTALL_COMMAND make install -C <SOURCE_DIR>
@@ -109,6 +130,7 @@ if(NOT ACARS_FOUND)
         PATCH_COMMAND  patch -p1 < ${CMAKE_CURRENT_LIST_DIR}/../patches/libacars.patch
         DOWNLOAD_EXTRACT_TIMESTAMP false
         CMAKE_ARGS
+            ${DEPS_TOOLCHAIN}
             -DCMAKE_INSTALL_PREFIX=${CMAKE_BINARY_DIR}/libacars
 			-DLIBXML2=OFF
 			-DJANSSON=OFF
@@ -128,8 +150,9 @@ list(APPEND dumphfdl_include_dirs ${ACARS_INCLUDE_DIRS})
 list(APPEND link_dirs ${ACARS_LIBRARY_DIRS})
 
 pkg_check_modules(CONFIG REQUIRED libconfig++)
-list(APPEND dumphfdl_extra_libs "/usr/lib/libconfig++.a")
-#list(APPEND dumphfdl_extra_libs ${CONFIG_LIBRARIES})
+# the static library, found through pkg-config so a cross build gets the copy
+# belonging to the target instead of one from the build host
+list(APPEND dumphfdl_extra_libs "${CONFIG_LIBRARY_DIRS}/libconfig++.a")
 list(APPEND dumphfdl_include_dirs ${CONFIG_INCLUDE_DIRS})
 list(APPEND link_dirs ${CONFIG_LIBRARY_DIRS})
 
